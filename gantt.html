@@ -338,6 +338,10 @@
                         <label>Support</label>
                         <input type="number" id="supportPct" value="10" min="0" max="100" onchange="onSettingsChange()">
                     </div>
+                    <div class="form-group">
+                        <label>Expected Estimate Error (%)</label>
+                        <input type="number" id="expectedEstimateErrorPct" value="0" min="0" max="100" onchange="onSettingsChange()">
+                    </div>
                 </div>
             </div>
         </div>
@@ -455,6 +459,7 @@ let projectData = {
     unplannedPct: 10,
     meetingsPct: 15,
     supportPct: 10,
+    expectedEstimateErrorPct: 0,
     engineers: [],
     holidays: [],
     tasks: []
@@ -584,14 +589,14 @@ function calculateSchedule() {
                 workItems.push({
                     id: sub.id, taskIdx: ti, subIdx: si, taskId: task.id, isSubtask: true, ref: sub,
                     dependsOn: sub.dependsOn || null, engineers: sub.assignedEngineers || [],
-                    numEng: getEngineerCount(sub), estDays: sub.estimateDays || 1, scheduled: false
+                    numEng: getEngineerCount(sub), estDays: getExpectedEstimateDays(sub) || 1, scheduled: false
                 });
             });
         } else if (task.estimateDays > 0) {
             workItems.push({
                 id: task.id, taskIdx: ti, subIdx: -1, taskId: task.id, isSubtask: false, ref: task,
                 dependsOn: null, engineers: task.assignedEngineers || [],
-                numEng: getEngineerCount(task), estDays: task.estimateDays || 1, scheduled: false
+                numEng: getEngineerCount(task), estDays: getExpectedEstimateDays(task) || 1, scheduled: false
             });
         }
     });
@@ -675,14 +680,18 @@ function getEngineerCount(item) {
     return assignedCount > 0 ? assignedCount : (item.numEngineers || 1);
 }
 
+function getExpectedEstimateDays(item) {
+    return (item.estimateDays || 0) * (1 + projectData.expectedEstimateErrorPct / 100);
+}
+
 function getTaskTotalDays(task) {
-    if (task.subtasks && task.subtasks.length > 0) return task.subtasks.reduce((sum, s) => sum + (s.estimateDays || 0), 0);
-    return task.estimateDays || 0;
+    if (task.subtasks && task.subtasks.length > 0) return task.subtasks.reduce((sum, s) => sum + getExpectedEstimateDays(s), 0);
+    return getExpectedEstimateDays(task);
 }
 
 // Estimates are total effort split across the engineers doing the work.
 function getEngineerShareDays(item) {
-    return (item.estimateDays || 0) / getEngineerCount(item);
+    return getExpectedEstimateDays(item) / getEngineerCount(item);
 }
 
 function getEngineerAssignedDays(engId) {
@@ -766,6 +775,7 @@ function onSettingsChange() {
     projectData.unplannedPct = parseInt(document.getElementById('unplannedPct').value) || 0;
     projectData.meetingsPct = parseInt(document.getElementById('meetingsPct').value) || 0;
     projectData.supportPct = parseInt(document.getElementById('supportPct').value) || 0;
+    projectData.expectedEstimateErrorPct = parseInt(document.getElementById('expectedEstimateErrorPct').value) || 0;
     renderAll();
 }
 
@@ -991,10 +1001,10 @@ function renderTaskList() {
     c.innerHTML = getSortedTasks().map(task => {
         const engNames = (task.assignedEngineers||[]).map(id => projectData.engineers.find(x => x.id === id)?.name).filter(Boolean);
         const totalDays = getTaskTotalDays(task);
-        return `<div class="task-item"><div class="task-header"><span class="task-name">${escapeHtml(task.name)}</span>${task.overrun ? '<span class="overrun-label">OVERRUN</span>' : ''}</div><div class="task-estimate">Priority ${task.priority} | ${task.subtasks?.length > 0 ? task.subtasks.length + ' subtasks' : task.estimateDays + ' days'} (${totalDays}d total)</div><div class="date-range-info">${task.scheduledStart ? formatDate(task.scheduledStart) : '-'} - ${task.scheduledEnd ? formatDate(task.scheduledEnd) : '-'}</div>${engNames.length > 0 ? `<div class="assigned-engineers">${engNames.map(n=>`<span class="engineer-tag">${escapeHtml(n)}</span>`).join('')}</div>` : ''}<div class="subtask-list">${getSortedSubtasks(task).map(sub => {
+        return `<div class="task-item"><div class="task-header"><span class="task-name">${escapeHtml(task.name)}</span>${task.overrun ? '<span class="overrun-label">OVERRUN</span>' : ''}</div><div class="task-estimate">Priority ${task.priority} | ${task.subtasks?.length > 0 ? task.subtasks.length + ' subtasks' : getExpectedEstimateDays(task) + ' days'} (${totalDays}d total)</div><div class="date-range-info">${task.scheduledStart ? formatDate(task.scheduledStart) : '-'} - ${task.scheduledEnd ? formatDate(task.scheduledEnd) : '-'}</div>${engNames.length > 0 ? `<div class="assigned-engineers">${engNames.map(n=>`<span class="engineer-tag">${escapeHtml(n)}</span>`).join('')}</div>` : ''}<div class="subtask-list">${getSortedSubtasks(task).map(sub => {
             const subEngs = (sub.assignedEngineers||[]).map(id => projectData.engineers.find(x => x.id === id)?.name).filter(Boolean);
             const depName = sub.dependsOn ? (task.subtasks.find(s => s.id === sub.dependsOn)?.name || '?') : null;
-            return `<div class="subtask-item"><div class="subtask-header"><span class="subtask-name">${escapeHtml(sub.name)}</span><div><button class="btn-secondary btn-small" onclick="openSubtaskModal('${task.id}','${sub.id}')">Edit</button><button class="btn-danger btn-small" onclick="deleteSubtask('${task.id}','${sub.id}')">X</button></div></div><div class="task-estimate">Priority ${sub.priority} | ${sub.estimateDays}d | ${getEngineerCount(sub)} eng</div><div class="date-range-info">${sub.scheduledStart ? formatDate(sub.scheduledStart) : '-'} - ${sub.scheduledEnd ? formatDate(sub.scheduledEnd) : '-'}</div>${depName ? `<div class="dependency-info">After: ${escapeHtml(depName)}</div>` : ''}${subEngs.length > 0 ? `<div class="assigned-engineers">${subEngs.map(n=>`<span class="engineer-tag">${escapeHtml(n)}</span>`).join('')}</div>` : ''}</div>`;
+            return `<div class="subtask-item"><div class="subtask-header"><span class="subtask-name">${escapeHtml(sub.name)}</span><div><button class="btn-secondary btn-small" onclick="openSubtaskModal('${task.id}','${sub.id}')">Edit</button><button class="btn-danger btn-small" onclick="deleteSubtask('${task.id}','${sub.id}')">X</button></div></div><div class="task-estimate">Priority ${sub.priority} | ${getExpectedEstimateDays(sub)}d | ${getEngineerCount(sub)} eng</div><div class="date-range-info">${sub.scheduledStart ? formatDate(sub.scheduledStart) : '-'} - ${sub.scheduledEnd ? formatDate(sub.scheduledEnd) : '-'}</div>${depName ? `<div class="dependency-info">After: ${escapeHtml(depName)}</div>` : ''}${subEngs.length > 0 ? `<div class="assigned-engineers">${subEngs.map(n=>`<span class="engineer-tag">${escapeHtml(n)}</span>`).join('')}</div>` : ''}</div>`;
         }).join('')}</div><div style="margin-top:10px;display:flex;gap:5px;"><button class="btn-primary btn-small" onclick="openSubtaskModal('${task.id}')">+ Subtask</button><button class="btn-secondary btn-small" onclick="openTaskModal('${task.id}')">Edit</button><button class="btn-danger btn-small" onclick="deleteTask('${task.id}')">Delete</button></div></div>`;
     }).join('');
 }
@@ -1065,7 +1075,7 @@ function renderTaskView(weeks) {
                 fixedRows.push(`<tr class="subtask-row" data-row-id="${subRowId}" data-parent-id="${task.id}" data-is-child="true">
                     <td class="task-cell"><div class="task-cell-content"><span class="task-name-text" title="${escapedSubName}">${escapedSubName}</span></div></td>
                     <td class="info-cell">${sub.priority}</td>
-                    <td class="info-cell">${sub.estimateDays || 0}</td>
+                    <td class="info-cell">${getExpectedEstimateDays(sub)}</td>
                     <td class="info-cell">${sub.scheduledStart ? shortDate(sub.scheduledStart) : '-'}</td>
                     <td class="info-cell">${sub.scheduledEnd ? shortDate(sub.scheduledEnd) : '-'}</td>
                 </tr>`);
@@ -1324,7 +1334,7 @@ function importFromJSON(event) {
             if (!imp.engineers || !imp.tasks) throw new Error('Invalid format');
             projectData = imp;
             projectData.engineers = projectData.engineers || []; projectData.holidays = projectData.holidays || []; projectData.tasks = projectData.tasks || [];
-            projectData.unplannedPct = projectData.unplannedPct ?? 10; projectData.meetingsPct = projectData.meetingsPct ?? 15; projectData.supportPct = projectData.supportPct ?? 10;
+            projectData.unplannedPct = projectData.unplannedPct ?? 10; projectData.meetingsPct = projectData.meetingsPct ?? 15; projectData.supportPct = projectData.supportPct ?? 10; projectData.expectedEstimateErrorPct = projectData.expectedEstimateErrorPct ?? 0;
             projectData.engineers.forEach((e, i) => { e.vacationDays = e.vacationDays || 0; e.vacations = e.vacations || []; e.color = e.color || engineerColors[i % engineerColors.length]; });
             projectData.tasks.forEach(t => {
                 t.subtasks = t.subtasks || [];
@@ -1340,7 +1350,7 @@ function importFromJSON(event) {
                 });
             });
             document.getElementById('startDate').value = projectData.startDate || ''; document.getElementById('endDate').value = projectData.endDate || '';
-            document.getElementById('unplannedPct').value = projectData.unplannedPct; document.getElementById('meetingsPct').value = projectData.meetingsPct; document.getElementById('supportPct').value = projectData.supportPct;
+            document.getElementById('unplannedPct').value = projectData.unplannedPct; document.getElementById('meetingsPct').value = projectData.meetingsPct; document.getElementById('supportPct').value = projectData.supportPct; document.getElementById('expectedEstimateErrorPct').value = projectData.expectedEstimateErrorPct;
             collapsedItems.clear();
             renderAll(); alert('Loaded!');
         } catch (err) { alert('Error: ' + err.message); }
